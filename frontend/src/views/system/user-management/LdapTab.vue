@@ -162,7 +162,7 @@
             creatable
             clearable
             class="group-mapping__tenant"
-            @change="(value) => onTenantChange(row, value)"
+            @change="onTenantChange(row, $event)"
           />
           <t-button
             variant="text"
