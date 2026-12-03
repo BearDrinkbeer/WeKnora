@@ -852,7 +852,7 @@ import { unwrapFinalAnswerWrappers, thinkingEqualsAnswer } from '@/utils/finalAn
 import { getAgentToolIconName } from '@/utils/agent-tool-icons';
 import { getMcpToolDisplayType, getMcpToolTitle, mcpToolResultOutput } from '@/utils/mcpToolDisplay';
 import { getCatalogToolDisplayType, getCatalogToolTitle } from '@/utils/catalogToolDisplay';
-import { getQueryText, getWikiPageText } from '@/utils/agent-tool-display';
+import { countSearchResultFiles, getQueryText, getWikiPageText } from '@/utils/agent-tool-display';
 import {
   formatToolTitleWithDetail,
   getEventSkillName,
@@ -1066,6 +1066,7 @@ const wikiDrawerVisible = ref(false);
 const wikiDrawerPage = ref<WikiPage | null>(null);
 const wikiDrawerBodyRef = ref<HTMLElement | null>(null);
 const currentWikiKbId = ref<string>('');
+let wikiDrawerRequestId = 0;
 
 function getTypeTheme(type: string): string {
   const map: Record<string, string> = {
@@ -1109,21 +1110,36 @@ const wikiDrawerContent = computed(() => {
   return sanitizeMarkdownHTML(wrapChatMarkdownTables(html));
 });
 
-watch(wikiDrawerContent, async () => {
-  await nextTick();
-  if (wikiDrawerBodyRef.value) {
-    await hydrateProtectedFileImages(wikiDrawerBodyRef.value, protectedFileAccess.value);
-  }
-});
+const resolveWikiDrawerFileAccess = (): ProtectedFileAccessContext | undefined => {
+  const kbId = currentWikiKbId.value.trim();
+  if (kbId) return { mode: 'knowledgeBase', kbId };
+  return protectedFileAccess.value;
+};
+
+watch(
+  [wikiDrawerVisible, wikiDrawerContent, wikiDrawerBodyRef, currentWikiKbId],
+  async ([visible]) => {
+    if (!visible) return;
+    await nextTick();
+    if (wikiDrawerBodyRef.value) {
+      await hydrateProtectedFileImages(wikiDrawerBodyRef.value, resolveWikiDrawerFileAccess());
+    }
+  },
+  { flush: 'post' },
+);
 
 const openWikiDrawer = async (kbId: string, slug: string) => {
   if (!kbId || !slug) return;
+  const requestId = ++wikiDrawerRequestId;
   try {
-    currentWikiKbId.value = kbId;
     const res = await getWikiPage(kbId, slug);
-    wikiDrawerPage.value = (res as any).data || res as any;
+    if (requestId !== wikiDrawerRequestId) return;
+    const page = (res as any).data || (res as any);
+    currentWikiKbId.value = String(page?.knowledge_base_id || kbId).trim();
+    wikiDrawerPage.value = page;
     wikiDrawerVisible.value = true;
   } catch (e) {
+    if (requestId !== wikiDrawerRequestId) return;
     console.error(`Failed to load page ${slug}:`, e);
     MessagePlugin.warning(t('agentStream.citation.loadFailed'));
   }
@@ -1251,7 +1267,7 @@ const emit = defineEmits<{
 
 const canFork = computed(() => props.canFork === true && !props.embeddedMode)
 const canRewind = computed(() => props.canRewind === true && !props.embeddedMode)
-const forkTooltip = '从这条回答继续分叉'
+const forkTooltip = computed(() => t('chat.branchFromReply'))
 const rewindTooltip = computed(() => t('chat.rewind.tooltip'))
 const emitFork = () => {
   const messageId = persistedAssistantId(props.session) || String(props.session?.id || '')
@@ -3142,11 +3158,11 @@ const getSearchResultsSummary = (event: any): string => {
   const count = Number(toolData.results?.length ?? toolData.count ?? 0) || 0;
   if (count === 0) return t('agentStream.search.noResults');
 
-  // Build summary text
+  // Build summary text. kb_counts is keyed by knowledge base, not by file.
   let summary = '';
-  const kbCount = toolData.kb_counts ? Object.keys(toolData.kb_counts).length : 0;
-  if (kbCount > 0) {
-    summary = t('agentStream.search.foundResultsFromFiles', { count: `<strong>${count}</strong>`, files: `<strong>${kbCount}</strong>` });
+  const fileCount = countSearchResultFiles(toolData.results);
+  if (fileCount > 0) {
+    summary = t('agentStream.search.foundResultsFromFiles', { count: `<strong>${count}</strong>`, files: `<strong>${fileCount}</strong>` });
   } else {
     summary = t('agentStream.search.foundResults', { count: `<strong>${count}</strong>` });
   }
@@ -3680,8 +3696,11 @@ const handleAddToKnowledge = (answerEvent: any) => {
 
   &.markdown-content {
     // Compact thinking-panel Markdown is intentionally not the chat answer body.
-    // Answer Markdown typography belongs to chat-markdown.less.
+    // Answer Markdown typography belongs to chat-markdown.less. Images still need
+    // the shared size caps: thinking renders model-authored Markdown through the
+    // same pipeline, and a native-size <img> would blow out the step panel.
     .chat-citation-pills();
+    .chat-markdown-images();
   }
 }
 
@@ -4298,6 +4317,9 @@ const handleAddToKnowledge = (answerEvent: any) => {
     line-height: 1.6;
     overflow-wrap: anywhere;
     user-select: text;
+    // Same rationale as .thinking-detail-content: bare <img> from model
+    // Markdown must not escape the inline reasoning row.
+    .chat-markdown-images();
 
     :deep(.thinking-inline-markdown > :first-child) {
       margin-top: 0;
