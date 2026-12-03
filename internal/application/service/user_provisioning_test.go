@@ -627,7 +627,6 @@ func TestLDAPFirstLoginSyncsDisplayNamePersonalAndGroupWorkspaces(t *testing.T) 
 	authSvc := &ldapSyncAuthProviderService{
 		cfg: &types.ResolvedLDAPConfig{
 			LDAPProviderSettings: types.LDAPProviderSettings{
-				Enabled:        true,
 				AutoCreateUser: true,
 				GroupMappings: []types.LDAPGroupMapping{
 					{Group: "研发部", TenantName: "研发中心"},
@@ -751,7 +750,6 @@ func TestLDAPReloginUpdatesDisplayNamePreservesUpgradesAndRemovesDepartedGroups(
 	authSvc := &ldapSyncAuthProviderService{
 		cfg: &types.ResolvedLDAPConfig{
 			LDAPProviderSettings: types.LDAPProviderSettings{
-				Enabled:        true,
 				AutoCreateUser: true,
 				GroupMappings: []types.LDAPGroupMapping{
 					{Group: "研发部", TenantID: devID, TenantName: "研发中心"},
@@ -855,7 +853,6 @@ func TestLDAPGroupSyncPreservesOwnerAndClearsRemovedHomeInTenantlessMode(t *test
 	authSvc := &ldapSyncAuthProviderService{
 		cfg: &types.ResolvedLDAPConfig{
 			LDAPProviderSettings: types.LDAPProviderSettings{
-				Enabled:           true,
 				AutoCreateUser:    true,
 				DefaultTenantMode: string(types.TenantProvisioningTenantless),
 				GroupMappings: []types.LDAPGroupMapping{
