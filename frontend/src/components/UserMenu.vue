@@ -50,9 +50,11 @@
     <Transition name="dropdown">
       <div v-if="menuVisible" class="user-dropdown" @click.stop>
         <!-- 弹出菜单：账号（头像+昵称）／当前空间（名称+权限）；底部侧栏样式不改。 -->
-        <div v-if="userName" class="dropdown-user-header is-clickable" role="button" tabindex="0"
-          @click="handleQuickNav('userprofile')" @keydown.enter.prevent="handleQuickNav('userprofile')"
-          @keydown.space.prevent="handleQuickNav('userprofile')">
+        <div v-if="userName" class="dropdown-user-header" :class="{ 'is-clickable': isAdmin }"
+          :role="isAdmin ? 'button' : undefined" :tabindex="isAdmin ? 0 : undefined"
+          @click="isAdmin && handleQuickNav('userprofile')"
+          @keydown.enter.prevent="isAdmin && handleQuickNav('userprofile')"
+          @keydown.space.prevent="isAdmin && handleQuickNav('userprofile')">
           <div class="dropdown-user-avatar">
             <img v-if="userAvatar" :src="userAvatar" :alt="$t('common.avatar')" />
             <span v-else class="dropdown-user-avatar-placeholder">{{ userInitial }}</span>
@@ -71,7 +73,6 @@
           </div>
         </div>
 
-        <template v-if="isAdmin">
         <div v-if="userName && !authStore.isLiteMode" ref="tenantMenuItemRef" class="dropdown-tenant-panel" :class="{
           'is-open': tenantSubmenuOpen,
           'is-clickable': showTenantSwitcher,
@@ -91,6 +92,7 @@
           <t-icon v-if="showTenantSwitcher" name="swap" class="dropdown-tenant-panel-trail"
             :title="$t('tenant.switcher.menuLabel')" />
         </div>
+        <template v-if="isAdmin">
         <div class="menu-divider"></div>
         <!-- 账号与空间是头像菜单的核心上下文；基础设施类配置统一收进「全部设置」。 -->
         <div class="menu-item" @click="handleQuickNav('general')">
@@ -126,13 +128,13 @@
           <t-icon name="server" class="menu-icon" />
           <span>{{ $t('settings.navGroups.systemAdministration') }}</span>
         </div>
+        </template>
         <template v-if="!authStore.isLiteMode">
           <div class="menu-divider"></div>
           <div class="menu-item danger" @click="handleLogout">
             <t-icon name="logout" class="menu-icon" />
             <span>{{ $t('auth.logout') }}</span>
           </div>
-        </template>
         </template>
       </div>
     </Transition>
@@ -244,7 +246,8 @@ const showTenantIdentityLine = computed(() => {
   return (authStore.memberships ?? []).length > 1
 })
 
-// 管理类菜单项（工作区切换、设置、系统管理 …）的可见性开关。
+// 管理类菜单项（设置、系统管理 …）的可见性开关；工作区切换与退出登录
+// 必须始终对非管理员/访客可见，否则切到只读或协作者空间后无法切回个人空间。
 //
 // isSystemAdmin 必须参与：该标记是平台级的（users.is_system_admin），而
 // hasRole('admin') 只看"当前空间角色"。若只按空间角色判断，一个系统管理员
