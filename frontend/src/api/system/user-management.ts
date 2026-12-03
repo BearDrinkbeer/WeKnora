@@ -200,6 +200,19 @@ export async function testOIDCProvider(): Promise<OIDCTestResponse> {
 // LDAP
 // ---------------------------------------------------------------------------
 
+export interface LDAPGroupMapping {
+  /** Short CN (e.g. "研发部") or a full group DN. */
+  group: string
+  /** Existing shared workspace id. Omit/0 to auto-create by tenant_name on first login. */
+  tenant_id?: number
+  tenant_name?: string
+}
+
+export interface ManagedTenantOption {
+  id: number
+  name: string
+}
+
 export interface LDAPProviderView {
   success: boolean
   enabled: boolean
@@ -216,6 +229,9 @@ export interface LDAPProviderView {
   user_name_attr: string
   user_email_attr: string
   user_display_attr: string
+  /** Attribute listing the user's groups, e.g. memberOf. */
+  user_group_attr: string
+  group_mappings: LDAPGroupMapping[]
   auto_create_user: boolean
   /** Empty means "follow auth.default_tenant_mode". */
   default_tenant_mode: string
@@ -242,6 +258,8 @@ export interface LDAPProviderUpdateRequest {
   user_name_attr: string
   user_email_attr: string
   user_display_attr: string
+  user_group_attr: string
+  group_mappings: LDAPGroupMapping[]
   auto_create_user: boolean
   default_tenant_mode: string
   timeout_seconds: number
@@ -261,6 +279,8 @@ export interface LDAPTestResponse {
    */
   detected_subject_attribute?: string
   attributes?: Record<string, string>
+  /** Groups returned for the matched user, so admins see the exact values to map. */
+  groups?: string[]
   warnings?: string[]
 }
 
@@ -287,4 +307,13 @@ export async function testLDAPProvider(req: {
 }): Promise<LDAPTestResponse> {
   const response = await post('/api/v1/system/admin/auth/ldap/test', req)
   return response as unknown as LDAPTestResponse
+}
+
+/**
+ * Shared workspaces an admin may target in LDAP group mappings
+ * (SystemAdmin-gated).
+ */
+export async function listManagedTenants(): Promise<{ tenants: ManagedTenantOption[] }> {
+  const response = await get('/api/v1/system/admin/tenants')
+  return response as unknown as { tenants: ManagedTenantOption[] }
 }

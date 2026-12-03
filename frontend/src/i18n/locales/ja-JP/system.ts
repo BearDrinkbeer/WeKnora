@@ -799,6 +799,24 @@ export default {
       testFailed: '接続に失敗しました',
       ldapLoginNote:
         'LDAP は、ローカルパスワードの検証に失敗し、かつ有効なローカルパスワードがない場合にのみフォールバックとして使用されます。',
+      userGroupAttr: 'グループ属性',
+      userGroupAttrHint: 'ユーザーの所属グループを列挙する属性。空欄の場合は memberOf を使用します。',
+      sectionGroupMapping: 'グループ別ワークスペース割り当て',
+      groupMappingHint:
+        'ディレクトリのグループを共有ワークスペースに対応付けます。「開発部」のような短いグループ名、または完全なグループ DN を入力できます。',
+      groupMappingRuleViewer: '対応付けたグループのメンバーには、対象の共有ワークスペースへの読み取り専用（viewer）権限が自動的に付与されます。',
+      groupMappingRulePersonal: 'ユーザーは個人ワークスペースを引き続き利用できます。',
+      groupMappingRulePromotion: '管理者が手動で昇格したロールは保持されます。',
+      groupMappingRuleRemoval: 'ユーザーがディレクトリのグループから外れると、次回の LDAP サインイン時にワークスペースから削除されます。',
+      groupMappingEmpty: 'マッピングはまだありません。',
+      groupMappingGroupPlaceholder: 'グループ名または完全な DN',
+      groupMappingWorkspacePlaceholder: 'ワークスペースを選択または入力',
+      groupMappingWorkspaceHint: '既存のワークスペースを選ぶか、新しい名前を入力すると、初回サインイン時にそのワークスペースが自動作成されます。',
+      groupMappingAdd: 'マッピングを追加',
+      groupMappingRemove: '削除',
+      groupMappingIncomplete: '各マッピングにはグループとワークスペースの両方が必要です',
+      tenantsLoadFailed: 'ワークスペース一覧の読み込みに失敗しました',
+      groups: 'ディレクトリのグループ',
     },
   }
 }

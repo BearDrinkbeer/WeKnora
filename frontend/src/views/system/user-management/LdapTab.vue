@@ -106,6 +106,10 @@
           <t-form-item :label="t('userManagement.ldap.userDisplayAttr')">
             <t-input v-model="form.user_display_attr" :disabled="saving" placeholder="displayName" />
           </t-form-item>
+          <t-form-item :label="t('userManagement.ldap.userGroupAttr')">
+            <t-input v-model="form.user_group_attr" :disabled="saving" placeholder="memberOf" />
+            <p class="field-hint">{{ t('userManagement.ldap.userGroupAttrHint') }}</p>
+          </t-form-item>
         </div>
       </section>
 
@@ -121,6 +125,58 @@
             <p class="field-hint">{{ t('userManagement.ldap.defaultTenantModeHint') }}</p>
           </t-form-item>
         </div>
+      </section>
+
+      <section class="provider-card">
+        <h3 class="provider-section">{{ t('userManagement.ldap.sectionGroupMapping') }}</h3>
+        <p class="provider-card__hint group-mapping__hint">
+          {{ t('userManagement.ldap.groupMappingHint') }}
+        </p>
+        <ul class="group-mapping__rules">
+          <li>{{ t('userManagement.ldap.groupMappingRuleViewer') }}</li>
+          <li>{{ t('userManagement.ldap.groupMappingRulePersonal') }}</li>
+          <li>{{ t('userManagement.ldap.groupMappingRulePromotion') }}</li>
+          <li>{{ t('userManagement.ldap.groupMappingRuleRemoval') }}</li>
+        </ul>
+        <p v-if="!form.group_mappings.length" class="field-hint">
+          {{ t('userManagement.ldap.groupMappingEmpty') }}
+        </p>
+        <div
+          v-for="(row, index) in form.group_mappings"
+          :key="row.key"
+          class="group-mapping__row"
+        >
+          <t-input
+            v-model="row.group"
+            :disabled="saving"
+            :placeholder="t('userManagement.ldap.groupMappingGroupPlaceholder')"
+            class="group-mapping__group"
+          />
+          <t-select
+            :model-value="row.tenant_name"
+            :options="tenantOptions"
+            :loading="tenantsLoading"
+            :disabled="saving"
+            :placeholder="t('userManagement.ldap.groupMappingWorkspacePlaceholder')"
+            filterable
+            creatable
+            clearable
+            class="group-mapping__tenant"
+            @change="(value) => onTenantChange(row, value)"
+          />
+          <t-button
+            variant="text"
+            theme="danger"
+            :disabled="saving"
+            @click="removeMapping(index)"
+          >
+            {{ t('userManagement.ldap.groupMappingRemove') }}
+          </t-button>
+        </div>
+        <p class="field-hint">{{ t('userManagement.ldap.groupMappingWorkspaceHint') }}</p>
+        <t-button variant="outline" :disabled="saving" @click="addMapping">
+          {{ t('userManagement.ldap.groupMappingAdd') }}
+        </t-button>
       </section>
 
       <!-- Probe panel. Without credentials this only exercises connectivity and
@@ -190,8 +246,11 @@ import {
   getLDAPProvider,
   testLDAPProvider,
   updateLDAPProvider,
+  listManagedTenants,
+  type LDAPGroupMapping,
   type LDAPProviderView,
   type LDAPTestResponse,
+  type ManagedTenantOption,
 } from '@/api/system/user-management'
 
 const { t } = useI18n()
@@ -201,6 +260,92 @@ const loading = ref(false)
 const saving = ref(false)
 const testing = ref(false)
 const testResult = ref<LDAPTestResponse | null>(null)
+
+interface MappingRow {
+  key: number
+  group: string
+  tenant_id: number
+  tenant_name: string
+}
+
+let mappingKeySeed = 0
+function newMappingRow(m?: LDAPGroupMapping): MappingRow {
+  return {
+    key: ++mappingKeySeed,
+    group: m?.group ?? '',
+    tenant_id: m?.tenant_id ?? 0,
+    tenant_name: m?.tenant_name ?? '',
+  }
+}
+
+const tenants = ref<ManagedTenantOption[]>([])
+const tenantsLoading = ref(false)
+const tenantOptions = computed(() =>
+  tenants.value.map((tn) => ({ label: tn.name, value: tn.name })),
+)
+
+function addMapping() {
+  form.group_mappings.push(newMappingRow())
+}
+
+function removeMapping(index: number) {
+  form.group_mappings.splice(index, 1)
+}
+
+/**
+ * Picking an existing workspace pins tenant_id; typing a new name (creatable)
+ * clears tenant_id so the server creates that workspace on first login.
+ */
+function onTenantChange(row: MappingRow, value: unknown) {
+  const name = typeof value === 'string' ? value.trim() : ''
+  if (!name) {
+    row.tenant_id = 0
+    row.tenant_name = ''
+    return
+  }
+  const match = tenants.value.find((tn) => tn.name === name)
+  if (match) {
+    row.tenant_id = match.id
+    row.tenant_name = match.name
+  } else if (!(row.tenant_id > 0 && row.tenant_name === name)) {
+    row.tenant_id = 0
+    row.tenant_name = name
+  }
+}
+
+/** Trim, drop fully blank rows and duplicate groups; submit shape for the API. */
+function normalizedMappings(): LDAPGroupMapping[] {
+  const seen = new Set<string>()
+  const out: LDAPGroupMapping[] = []
+  for (const row of form.group_mappings) {
+    const group = row.group.trim()
+    const tenantName = row.tenant_name.trim()
+    if (!group && !tenantName) continue
+    const dedupeKey = group.toLowerCase()
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    const m: LDAPGroupMapping = { group }
+    if (row.tenant_id > 0) m.tenant_id = row.tenant_id
+    if (tenantName) m.tenant_name = tenantName
+    out.push(m)
+  }
+  return out
+}
+
+async function loadTenants() {
+  tenantsLoading.value = true
+  try {
+    tenants.value = (await listManagedTenants()).tenants ?? []
+  } catch (error) {
+    MessagePlugin.warning(
+      error instanceof Error && error.message
+        ? `${t('userManagement.ldap.tenantsLoadFailed')}: ${error.message}`
+        : t('userManagement.ldap.tenantsLoadFailed'),
+    )
+  } finally {
+    tenantsLoading.value = false
+  }
+}
 
 const form = reactive({
   enabled: false,
@@ -218,6 +363,8 @@ const form = reactive({
   user_name_attr: '',
   user_email_attr: '',
   user_display_attr: '',
+  user_group_attr: '',
+  group_mappings: [] as MappingRow[],
   auto_create_user: false,
   default_tenant_mode: '',
   timeout_seconds: 0,
@@ -250,6 +397,9 @@ const probeRows = computed(() => {
   for (const [key, value] of Object.entries(r.attributes ?? {})) {
     rows.push({ label: `${t('userManagement.ldap.attributes')}: ${key}`, value })
   }
+  if (r.groups?.length) {
+    rows.push({ label: t('userManagement.ldap.groups'), value: r.groups.join('\n') })
+  }
   return rows
 })
 
@@ -270,6 +420,8 @@ function applyView(v: LDAPProviderView) {
   form.user_name_attr = v.user_name_attr || ''
   form.user_email_attr = v.user_email_attr || ''
   form.user_display_attr = v.user_display_attr || ''
+  form.user_group_attr = v.user_group_attr || ''
+  form.group_mappings = (v.group_mappings ?? []).map((m) => newMappingRow(m))
   form.auto_create_user = v.auto_create_user
   form.default_tenant_mode = v.default_tenant_mode || ''
   form.timeout_seconds = v.timeout_seconds || 0
@@ -307,6 +459,14 @@ function validate(): boolean {
     MessagePlugin.warning(t('userManagement.ldap.tlsConflict'))
     return false
   }
+  for (const row of form.group_mappings) {
+    const hasGroup = !!row.group.trim()
+    const hasTenant = !!row.tenant_name.trim()
+    if (hasGroup !== hasTenant) {
+      MessagePlugin.warning(t('userManagement.ldap.groupMappingIncomplete'))
+      return false
+    }
+  }
   return true
 }
 
@@ -332,6 +492,8 @@ async function save() {
       user_name_attr: form.user_name_attr.trim(),
       user_email_attr: form.user_email_attr.trim(),
       user_display_attr: form.user_display_attr.trim(),
+      user_group_attr: form.user_group_attr.trim(),
+      group_mappings: normalizedMappings(),
       auto_create_user: form.auto_create_user,
       default_tenant_mode: form.default_tenant_mode.trim(),
       timeout_seconds: form.timeout_seconds,
@@ -367,6 +529,7 @@ async function runTest() {
 
 onMounted(() => {
   void load()
+  void loadTenants()
 })
 </script>
 
@@ -463,11 +626,37 @@ onMounted(() => {
 .probe__list dd {
   margin: 0;
   word-break: break-all;
+  white-space: pre-line;
 }
 
 .probe__warnings {
   margin: 8px 0 0;
   padding-left: 18px;
   font-size: 12px;
+}
+
+.group-mapping__hint {
+  margin: 0 0 8px;
+}
+
+.group-mapping__rules {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  font-size: var(--app-text-xs);
+  line-height: 1.7;
+  color: var(--td-text-color-secondary);
+}
+
+.group-mapping__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.group-mapping__group,
+.group-mapping__tenant {
+  flex: 1 1 0;
+  min-width: 0;
 }
 </style>

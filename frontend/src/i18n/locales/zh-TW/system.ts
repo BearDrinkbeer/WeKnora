@@ -799,6 +799,23 @@ export default {
       testFailed: '連線失敗',
       ldapLoginNote:
         'LDAP 登入回退到目錄校驗的條件：本地密碼校驗失敗，且該帳號沒有可用的本地密碼。',
+      userGroupAttr: '使用者群組屬性',
+      userGroupAttrHint: '列出使用者所屬群組的屬性，留空時預設使用 memberOf。',
+      sectionGroupMapping: '依群組劃分工作空間',
+      groupMappingHint: '將目錄中的群組對應到共享工作空間。可填寫簡短群組名稱（如 研發部）或完整的群組 DN。',
+      groupMappingRuleViewer: '符合對應群組的成員會自動取得目標共享工作空間的唯讀（viewer）權限。',
+      groupMappingRulePersonal: '使用者仍保有自己的個人工作空間。',
+      groupMappingRulePromotion: '管理員手動提升過的角色會被保留。',
+      groupMappingRuleRemoval: '使用者離開該目錄群組後，下次 LDAP 登入時會被移出對應工作空間。',
+      groupMappingEmpty: '尚未設定對應。',
+      groupMappingGroupPlaceholder: '群組名稱或完整 DN',
+      groupMappingWorkspacePlaceholder: '選擇或輸入工作空間',
+      groupMappingWorkspaceHint: '可選擇既有工作空間，也可輸入新名稱，首次登入時將自動建立該工作空間。',
+      groupMappingAdd: '新增對應',
+      groupMappingRemove: '移除',
+      groupMappingIncomplete: '每條對應都需要同時填寫群組與工作空間',
+      tenantsLoadFailed: '載入工作空間清單失敗',
+      groups: '目錄群組',
     },
   }
 }

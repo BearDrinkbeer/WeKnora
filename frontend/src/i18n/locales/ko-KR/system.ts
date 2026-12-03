@@ -799,6 +799,24 @@ export default {
       testFailed: '연결 실패',
       ldapLoginNote:
         'LDAP은 로컬 비밀번호 확인에 실패했고 사용 가능한 로컬 비밀번호가 없을 때만 대체 경로로 사용됩니다.',
+      userGroupAttr: '그룹 속성',
+      userGroupAttrHint: '사용자가 속한 그룹을 나열하는 속성입니다. 비워 두면 memberOf를 사용합니다.',
+      sectionGroupMapping: '그룹별 워크스페이스 매핑',
+      groupMappingHint:
+        '디렉터리 그룹을 공유 워크스페이스에 매핑합니다. 개발팀 같은 짧은 그룹 이름 또는 전체 그룹 DN을 입력할 수 있습니다.',
+      groupMappingRuleViewer: '매핑된 그룹의 구성원은 대상 공유 워크스페이스에 대한 읽기 전용(viewer) 권한을 자동으로 받습니다.',
+      groupMappingRulePersonal: '사용자는 개인 워크스페이스를 그대로 유지합니다.',
+      groupMappingRulePromotion: '관리자가 수동으로 승격한 역할은 유지됩니다.',
+      groupMappingRuleRemoval: '사용자가 디렉터리 그룹에서 빠지면 다음 LDAP 로그인 시 해당 워크스페이스에서 제거됩니다.',
+      groupMappingEmpty: '아직 매핑이 없습니다.',
+      groupMappingGroupPlaceholder: '그룹 이름 또는 전체 DN',
+      groupMappingWorkspacePlaceholder: '워크스페이스 선택 또는 입력',
+      groupMappingWorkspaceHint: '기존 워크스페이스를 선택하거나 새 이름을 입력하면 첫 로그인 시 해당 워크스페이스가 자동으로 생성됩니다.',
+      groupMappingAdd: '매핑 추가',
+      groupMappingRemove: '삭제',
+      groupMappingIncomplete: '각 매핑에는 그룹과 워크스페이스가 모두 필요합니다',
+      tenantsLoadFailed: '워크스페이스 목록을 불러오지 못했습니다',
+      groups: '디렉터리 그룹',
     },
   }
 }

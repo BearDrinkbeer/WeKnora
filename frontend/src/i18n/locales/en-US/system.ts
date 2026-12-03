@@ -799,6 +799,28 @@ export default {
       testFailed: 'Connection failed',
       ldapLoginNote:
         'LDAP is used as a fallback only when the local password check fails and the account has no usable local password.',
+      userGroupAttr: 'Group attribute',
+      userGroupAttrHint:
+        'Attribute that lists the groups a user belongs to. Defaults to memberOf when blank.',
+      sectionGroupMapping: 'Group-to-workspace mapping',
+      groupMappingHint:
+        'Map directory groups to shared workspaces. Enter a short group name such as Engineering or the full group DN.',
+      groupMappingRuleViewer:
+        'Members of a mapped group automatically get read-only (viewer) access to the target shared workspace.',
+      groupMappingRulePersonal: 'Users keep their personal workspace.',
+      groupMappingRulePromotion: 'Roles promoted manually by an administrator are preserved.',
+      groupMappingRuleRemoval:
+        'When a user leaves the directory group, they are removed from the workspace at their next LDAP sign-in.',
+      groupMappingEmpty: 'No mappings yet.',
+      groupMappingGroupPlaceholder: 'Group name or full DN',
+      groupMappingWorkspacePlaceholder: 'Select or type a workspace',
+      groupMappingWorkspaceHint:
+        'Pick an existing workspace, or type a new name to create that workspace automatically on first sign-in.',
+      groupMappingAdd: 'Add mapping',
+      groupMappingRemove: 'Remove',
+      groupMappingIncomplete: 'Each mapping needs both a group and a workspace',
+      tenantsLoadFailed: 'Failed to load the workspace list',
+      groups: 'Directory groups',
     },
   }
 }

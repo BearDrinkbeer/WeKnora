@@ -799,6 +799,23 @@ export default {
       testFailed: '连接失败',
       ldapLoginNote:
         'LDAP 登录回落到目录校验的条件：本地密码校验失败，且该账号没有可用的本地密码。',
+      userGroupAttr: '用户组属性',
+      userGroupAttrHint: '列出用户所属组的属性，留空时默认使用 memberOf。',
+      sectionGroupMapping: '按组划分工作空间',
+      groupMappingHint: '把目录中的组映射到共享工作空间。可填写简短组名（如 研发部）或完整的组 DN。',
+      groupMappingRuleViewer: '命中映射组的成员会自动获得目标共享工作空间的只读（viewer）权限。',
+      groupMappingRulePersonal: '用户仍保留自己的个人工作空间。',
+      groupMappingRulePromotion: '管理员手动提升过的角色会被保留。',
+      groupMappingRuleRemoval: '用户退出该目录组后，下次 LDAP 登录时会被移出对应工作空间。',
+      groupMappingEmpty: '尚未配置映射。',
+      groupMappingGroupPlaceholder: '组名或完整 DN',
+      groupMappingWorkspacePlaceholder: '选择或输入工作空间',
+      groupMappingWorkspaceHint: '可选择已有工作空间，也可输入新名称，首次登录时将自动创建该工作空间。',
+      groupMappingAdd: '添加映射',
+      groupMappingRemove: '删除',
+      groupMappingIncomplete: '每条映射都需要同时填写组和工作空间',
+      tenantsLoadFailed: '加载工作空间列表失败',
+      groups: '目录用户组',
     },
   }
 }
