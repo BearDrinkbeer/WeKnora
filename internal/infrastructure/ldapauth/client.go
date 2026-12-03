@@ -39,7 +39,20 @@ type Config struct {
 	UserNameAttr    string
 	UserEmailAttr   string
 	UserDisplayAttr string
-	Timeout         time.Duration
+	// UserGroupAttr is the multi-valued attribute listing the user's groups.
+	// Blank falls back to DefaultGroupAttr.
+	UserGroupAttr string
+	Timeout       time.Duration
+}
+
+// DefaultGroupAttr is the group-membership attribute used when none is configured.
+const DefaultGroupAttr = "memberOf"
+
+func (c Config) groupAttr() string {
+	if v := strings.TrimSpace(c.UserGroupAttr); v != "" {
+		return v
+	}
+	return DefaultGroupAttr
 }
 
 func (c Config) timeout() time.Duration {
@@ -73,6 +86,10 @@ type Entry struct {
 	Display    string
 	Subject    string
 	Attributes map[string]string
+	// Groups holds the raw values of the group attribute (DNs or plain names),
+	// trimmed and deduplicated in directory order. Use GroupMatches /
+	// ExtractGroupCN to compare them with configured group names.
+	Groups []string
 }
 
 var (
@@ -169,7 +186,8 @@ func SearchUser(conn *ldap.Conn, cfg Config, identifier string) (*Entry, error) 
 	}
 
 	attrs := []string{"*"}
-	for _, a := range []string{cfg.UserNameAttr, cfg.UserEmailAttr, cfg.UserDisplayAttr, "entryUUID", "objectGUID", "uid"} {
+	groupAttr := cfg.groupAttr()
+	for _, a := range []string{cfg.UserNameAttr, cfg.UserEmailAttr, cfg.UserDisplayAttr, groupAttr, "entryUUID", "objectGUID", "uid"} {
 		if a = strings.TrimSpace(a); a != "" {
 			attrs = append(attrs, a)
 		}
@@ -221,6 +239,7 @@ func SearchUser(conn *ldap.Conn, cfg Config, identifier string) (*Entry, error) 
 	entry.Email = read(cfg.UserEmailAttr)
 	entry.Display = read(cfg.UserDisplayAttr)
 	entry.Subject = detectSubject(e, entry)
+	entry.Groups = normalizeGroupValues(e.GetAttributeValues(groupAttr))
 
 	// Aliases operators commonly expect to see in the test panel even when
 	// they are not the mapped attribute.
@@ -232,6 +251,87 @@ func SearchUser(conn *ldap.Conn, cfg Config, identifier string) (*Entry, error) 
 		}
 	}
 	return entry, nil
+}
+
+// normalizeGroupValues trims values, drops empties and removes duplicates
+// (exact match) while preserving directory order. Returns nil when empty.
+func normalizeGroupValues(values []string) []string {
+	var out []string
+	seen := make(map[string]struct{}, len(values))
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if _, dup := seen[v]; dup {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
+}
+
+// parseGroupDN parses group as a DN and returns its first RDN's first
+// attribute value. ok is false when group is not a well-formed DN.
+func parseGroupDN(group string) (value string, ok bool) {
+	group = strings.TrimSpace(group)
+	if group == "" || !strings.Contains(group, "=") {
+		return "", false
+	}
+	dn, err := ldap.ParseDN(group)
+	if err != nil || dn == nil || len(dn.RDNs) == 0 || len(dn.RDNs[0].Attributes) == 0 {
+		return "", false
+	}
+	return strings.TrimSpace(dn.RDNs[0].Attributes[0].Value), true
+}
+
+// ExtractGroupCN returns the unescaped value of the first RDN when group is a
+// DN (e.g. "CN=研发部,OU=Groups,DC=example,DC=com" → "研发部"). Anything that
+// is not a DN is returned trimmed and otherwise unchanged.
+func ExtractGroupCN(group string) string {
+	if v, ok := parseGroupDN(group); ok && v != "" {
+		return v
+	}
+	return strings.TrimSpace(group)
+}
+
+// GroupMatches reports whether a directory group value (usually a DN, or a
+// plain name) satisfies a configured mapping group, case-insensitively.
+// A mapping written as a full DN must equal the directory value (DNs are
+// compared case-insensitively on type and value); a mapping written as
+// a bare name matches the directory value itself or its extracted CN.
+func GroupMatches(userGroup, mappingGroup string) bool {
+	userGroup = strings.TrimSpace(userGroup)
+	mappingGroup = strings.TrimSpace(mappingGroup)
+	if userGroup == "" || mappingGroup == "" {
+		return false
+	}
+	if strings.EqualFold(userGroup, mappingGroup) {
+		return true
+	}
+	if _, mappingIsDN := parseGroupDN(mappingGroup); mappingIsDN {
+		return canonicalDN(userGroup) == canonicalDN(mappingGroup)
+	}
+	return strings.EqualFold(ExtractGroupCN(userGroup), mappingGroup)
+}
+
+// canonicalDN lower-cases the types and values of a parsed DN so "CN=a,OU=b"
+// and "cn=a,ou=b" compare equal. Non-DNs are just trimmed and lower-cased.
+func canonicalDN(v string) string {
+	dn, err := ldap.ParseDN(strings.TrimSpace(v))
+	if err != nil || dn == nil {
+		return strings.ToLower(strings.TrimSpace(v))
+	}
+	rdns := make([]string, 0, len(dn.RDNs))
+	for _, rdn := range dn.RDNs {
+		attrs := make([]string, 0, len(rdn.Attributes))
+		for _, a := range rdn.Attributes {
+			attrs = append(attrs, strings.ToLower(strings.TrimSpace(a.Type))+"="+strings.ToLower(strings.TrimSpace(a.Value)))
+		}
+		rdns = append(rdns, strings.Join(attrs, "+"))
+	}
+	return strings.Join(rdns, ",")
 }
 
 // detectSubject picks the most stable identifier the directory exposes,

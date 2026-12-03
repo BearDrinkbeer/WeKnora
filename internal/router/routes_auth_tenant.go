@@ -348,6 +348,9 @@ func RegisterSystemAdminRoutes(
 			adminRoutes.POST("/users/:id/enable", userManagementHandler.EnableUser)
 			adminRoutes.DELETE("/users/:id", userManagementHandler.DeleteUser)
 
+			// 工作空间列表：供 LDAP 用户组 → 工作空间映射的下拉选择。
+			adminRoutes.GET("/tenants", userManagementHandler.ListTenants)
+
 			// 通用OIDC：DB 配置（env 变量降级为默认值），密钥只写不读。
 			adminRoutes.GET("/auth/oidc", userManagementHandler.GetOIDCProvider)
 			adminRoutes.PUT("/auth/oidc", userManagementHandler.UpdateOIDCProvider)

@@ -507,3 +507,34 @@ func (h *UserManagementHandler) attachUpdatedByName(
 	}
 	set(user.Email)
 }
+
+// ListTenants godoc
+// @Summary      列出可映射的工作空间
+// @Description  返回全部工作空间（id + 名称），供 LDAP 用户组 → 工作空间映射选择使用（仅系统管理员）
+// @Tags         用户管理
+// @Produce      json
+// @Success      200 {object} types.ListManagedTenantsResponse
+// @Failure      403 {object} map[string]interface{} "Forbidden"
+// @Router       /system/admin/tenants [get]
+func (h *UserManagementHandler) ListTenants(c *gin.Context) {
+	ctx := logger.CloneContext(c.Request.Context())
+
+	resp := types.ListManagedTenantsResponse{Tenants: []types.ManagedTenantOption{}}
+	if h.tenantSvc == nil {
+		c.JSON(http.StatusOK, resp)
+		return
+	}
+	tenants, err := h.tenantSvc.ListAllTenants(ctx)
+	if err != nil {
+		logger.Errorf(ctx, "Failed to list tenants: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to list tenants"})
+		return
+	}
+	for _, t := range tenants {
+		if t == nil {
+			continue
+		}
+		resp.Tenants = append(resp.Tenants, types.ManagedTenantOption{ID: t.ID, Name: t.Name})
+	}
+	c.JSON(http.StatusOK, resp)
+}

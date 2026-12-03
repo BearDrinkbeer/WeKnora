@@ -192,6 +192,16 @@ type OIDCTestResponse struct {
 // LDAP
 // ---------------------------------------------------------------------------
 
+// LDAPGroupMapping maps one directory group to a workspace (tenant). Group is
+// matched case-insensitively against either the raw group value returned by
+// the directory (usually a DN) or its extracted CN. TenantID is preferred;
+// TenantName is kept as a human-readable label / fallback.
+type LDAPGroupMapping struct {
+	Group      string `json:"group"`
+	TenantID   uint64 `json:"tenant_id,omitempty"`
+	TenantName string `json:"tenant_name,omitempty"`
+}
+
 // LDAPProviderSettings is the JSON shape persisted in Config for the LDAP row.
 type LDAPProviderSettings struct {
 	Host     string `json:"host,omitempty"`
@@ -208,6 +218,11 @@ type LDAPProviderSettings struct {
 	UserNameAttr    string `json:"user_name_attr,omitempty"`
 	UserEmailAttr   string `json:"user_email_attr,omitempty"`
 	UserDisplayAttr string `json:"user_display_attr,omitempty"`
+	// UserGroupAttr is the multi-valued attribute listing the user's groups
+	// (default memberOf).
+	UserGroupAttr string `json:"user_group_attr,omitempty"`
+	// GroupMappings maps directory groups to workspaces.
+	GroupMappings []LDAPGroupMapping `json:"group_mappings,omitempty"`
 	// AutoCreateUser enables just-in-time provisioning of a local account the
 	// first time a directory user logs in.
 	AutoCreateUser bool `json:"auto_create_user,omitempty"`
@@ -243,6 +258,8 @@ type LDAPProviderView struct {
 	UserNameAttr      string                           `json:"user_name_attr"`
 	UserEmailAttr     string                           `json:"user_email_attr"`
 	UserDisplayAttr   string                           `json:"user_display_attr"`
+	UserGroupAttr     string                           `json:"user_group_attr"`
+	GroupMappings     []LDAPGroupMapping               `json:"group_mappings"`
 	AutoCreateUser    bool                             `json:"auto_create_user"`
 	DefaultTenantMode string                           `json:"default_tenant_mode"`
 	TimeoutSeconds    int                              `json:"timeout_seconds"`
@@ -257,24 +274,26 @@ type LDAPProviderView struct {
 // BindPassword is write-only: omit it (nil) or send "" to keep the stored
 // password. Set ClearBindPassword to explicitly wipe it.
 type LDAPProviderUpdateRequest struct {
-	Enabled           bool    `json:"enabled"`
-	Host              string  `json:"host"`
-	Port              int     `json:"port"`
-	UseTLS            bool    `json:"use_tls"`
-	StartTLS          bool    `json:"start_tls"`
-	SkipTLSVerify     bool    `json:"skip_tls_verify"`
-	BindDN            string  `json:"bind_dn"`
-	BindPassword      *string `json:"bind_password"`
-	BaseDN            string  `json:"base_dn"`
-	UserSearchBase    string  `json:"user_search_base"`
-	UserFilter        string  `json:"user_filter"`
-	UserNameAttr      string  `json:"user_name_attr"`
-	UserEmailAttr     string  `json:"user_email_attr"`
-	UserDisplayAttr   string  `json:"user_display_attr"`
-	AutoCreateUser    bool    `json:"auto_create_user"`
-	DefaultTenantMode string  `json:"default_tenant_mode"`
-	TimeoutSeconds    int     `json:"timeout_seconds"`
-	ClearBindPassword bool    `json:"clear_bind_password"`
+	Enabled           bool               `json:"enabled"`
+	Host              string             `json:"host"`
+	Port              int                `json:"port"`
+	UseTLS            bool               `json:"use_tls"`
+	StartTLS          bool               `json:"start_tls"`
+	SkipTLSVerify     bool               `json:"skip_tls_verify"`
+	BindDN            string             `json:"bind_dn"`
+	BindPassword      *string            `json:"bind_password"`
+	BaseDN            string             `json:"base_dn"`
+	UserSearchBase    string             `json:"user_search_base"`
+	UserFilter        string             `json:"user_filter"`
+	UserNameAttr      string             `json:"user_name_attr"`
+	UserEmailAttr     string             `json:"user_email_attr"`
+	UserDisplayAttr   string             `json:"user_display_attr"`
+	UserGroupAttr     string             `json:"user_group_attr"`
+	GroupMappings     []LDAPGroupMapping `json:"group_mappings"`
+	AutoCreateUser    bool               `json:"auto_create_user"`
+	DefaultTenantMode string             `json:"default_tenant_mode"`
+	TimeoutSeconds    int                `json:"timeout_seconds"`
+	ClearBindPassword bool               `json:"clear_bind_password"`
 }
 
 // LDAPTestRequest probes the directory. Both fields are optional: with no
@@ -301,6 +320,9 @@ type LDAPTestResponse struct {
 	DetectedSubjectAttribute string            `json:"detected_subject_attribute,omitempty"`
 	Attributes               map[string]string `json:"attributes,omitempty"`
 	Warnings                 []string          `json:"warnings,omitempty"`
+	// Groups are the raw group values read from UserGroupAttr for the matched
+	// entry (DNs or plain names), so operators can copy them into mappings.
+	Groups []string `json:"groups,omitempty"`
 }
 
 // LDAPUserInfo is the directory entry resolved during an LDAP login and used
@@ -319,11 +341,25 @@ type LDAPUserInfo struct {
 	// Attributes carries the raw string values of the mapped attributes so the
 	// 测试连接 panel can show operators exactly what was read.
 	Attributes map[string]string
+	// Groups are the raw values of the configured group attribute (DNs or
+	// plain names), deduplicated in directory order.
+	Groups []string
 }
 
 // ---------------------------------------------------------------------------
 // Local user management
 // ---------------------------------------------------------------------------
+
+// ManagedTenantOption is one workspace choice offered when mapping LDAP groups.
+type ManagedTenantOption struct {
+	ID   uint64 `json:"id"`
+	Name string `json:"name"`
+}
+
+// ListManagedTenantsResponse is returned by GET /system/admin/tenants.
+type ListManagedTenantsResponse struct {
+	Tenants []ManagedTenantOption `json:"tenants"`
+}
 
 // ManagedUserInfo is the row shape for the 用户管理 → 本地用户 table. It is a
 // slimmer projection than UserInfo: the preferences blob is replaced by a

@@ -191,3 +191,54 @@ func TestDetectSubjectAttributeRequiresSearchBase(t *testing.T) {
 	_, err := DetectSubjectAttribute(nil, Config{Host: "ldap.example.com"})
 	require.ErrorIs(t, err, ErrConfigIncomplete)
 }
+
+func TestConfigGroupAttrDefaultsToMemberOf(t *testing.T) {
+	require.Equal(t, "memberOf", Config{}.groupAttr())
+	require.Equal(t, "memberOf", Config{UserGroupAttr: "   "}.groupAttr())
+	require.Equal(t, "isMemberOf", Config{UserGroupAttr: " isMemberOf "}.groupAttr())
+}
+
+func TestNormalizeGroupValuesTrimsDedupesAndKeepsOrder(t *testing.T) {
+	require.Nil(t, normalizeGroupValues(nil))
+	require.Nil(t, normalizeGroupValues([]string{"", "   "}))
+
+	got := normalizeGroupValues([]string{
+		" CN=研发部,OU=Groups,DC=example,DC=com ",
+		"",
+		"staff",
+		"CN=研发部,OU=Groups,DC=example,DC=com",
+		"staff",
+	})
+	require.Equal(t, []string{"CN=研发部,OU=Groups,DC=example,DC=com", "staff"}, got)
+}
+
+func TestExtractGroupCN(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"CN=研发部,OU=Groups,DC=example,DC=com", "研发部"},
+		{"  cn=Engineering,ou=Groups,dc=example,dc=com ", "Engineering"},
+		{`CN=Smith\, Team,OU=Groups,DC=example,DC=com`, "Smith, Team"},
+		{"  plain-group  ", "plain-group"},
+		{"not a dn", "not a dn"},
+		{"", ""},
+	} {
+		require.Equal(t, tc.want, ExtractGroupCN(tc.in), tc.in)
+	}
+}
+
+func TestGroupMatches(t *testing.T) {
+	dn := "CN=研发部,OU=Groups,DC=example,DC=com"
+
+	require.True(t, GroupMatches(dn, dn), "raw DN equality")
+	require.True(t, GroupMatches(dn, "cn=研发部,ou=groups,dc=example,dc=com"), "DN is case-insensitive")
+	require.True(t, GroupMatches(dn, "研发部"), "bare name matches the extracted CN")
+	require.True(t, GroupMatches("Engineering", "engineering"), "plain names are case-insensitive")
+
+	require.False(t, GroupMatches(dn, "CN=研发部,OU=Other,DC=example,DC=com"),
+		"a DN mapping must not match a group with the same CN in a different OU")
+	require.False(t, GroupMatches(dn, "测试部"))
+	require.False(t, GroupMatches(dn, ""))
+	require.False(t, GroupMatches("", "研发部"))
+}

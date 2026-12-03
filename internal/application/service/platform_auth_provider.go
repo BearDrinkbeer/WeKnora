@@ -58,6 +58,7 @@ const (
 	defaultLDAPNameAttr    = "sAMAccountName"
 	defaultLDAPEmailAttr   = "mail"
 	defaultLDAPDisplayAttr = "displayName"
+	defaultLDAPGroupAttr   = "memberOf"
 
 	// ldapThrottleMaxFailures / Window / Lockout bound how hard a single
 	// identifier can hammer the directory. Directory servers commonly lock
@@ -619,6 +620,7 @@ func (s *platformAuthProviderService) ldapStoredSettings(
 		UserNameAttr:      defaultLDAPNameAttr,
 		UserEmailAttr:     defaultLDAPEmailAttr,
 		UserDisplayAttr:   defaultLDAPDisplayAttr,
+		UserGroupAttr:     defaultLDAPGroupAttr,
 		DefaultTenantMode: "",
 	}
 	if row == nil {
@@ -661,6 +663,10 @@ func (s *platformAuthProviderService) ldapStoredSettings(
 	if v := strings.TrimSpace(stored.UserDisplayAttr); v != "" {
 		settings.UserDisplayAttr = v
 	}
+	if v := strings.TrimSpace(stored.UserGroupAttr); v != "" {
+		settings.UserGroupAttr = v
+	}
+	settings.GroupMappings = normalizeLDAPGroupMappings(stored.GroupMappings)
 	settings.AutoCreateUser = stored.AutoCreateUser
 	settings.DefaultTenantMode = strings.TrimSpace(stored.DefaultTenantMode)
 	settings.TimeoutSeconds = stored.TimeoutSeconds
@@ -677,11 +683,33 @@ func (s *platformAuthProviderService) fillLDAPDefaults(
 	view.UserNameAttr = orDefault(in.UserNameAttr, defaultLDAPNameAttr)
 	view.UserEmailAttr = orDefault(in.UserEmailAttr, defaultLDAPEmailAttr)
 	view.UserDisplayAttr = orDefault(in.UserDisplayAttr, defaultLDAPDisplayAttr)
+	view.UserGroupAttr = orDefault(in.UserGroupAttr, defaultLDAPGroupAttr)
+	// Always a non-nil slice so the JSON payload carries [] rather than null.
+	view.GroupMappings = normalizeLDAPGroupMappings(in.GroupMappings)
+	if view.GroupMappings == nil {
+		view.GroupMappings = []types.LDAPGroupMapping{}
+	}
 	view.UserFilter = orDefault(in.UserFilter, defaultLDAPUserFilter)
 	if view.Port <= 0 {
 		view.Port = defaultLDAPPort
 	}
 	return nil
+}
+
+// normalizeLDAPGroupMappings trims every row and drops the unusable ones: a
+// row needs a group and at least a tenant id or tenant name. Returns nil when
+// nothing survives; callers that serialise to JSON substitute an empty slice.
+func normalizeLDAPGroupMappings(in []types.LDAPGroupMapping) []types.LDAPGroupMapping {
+	var out []types.LDAPGroupMapping
+	for _, m := range in {
+		m.Group = strings.TrimSpace(m.Group)
+		m.TenantName = strings.TrimSpace(m.TenantName)
+		if m.Group == "" || (m.TenantID == 0 && m.TenantName == "") {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 func orDefault(v, def string) string {
@@ -728,6 +756,7 @@ func ldapClientConfig(cfg *types.ResolvedLDAPConfig) ldapauth.Config {
 		UserNameAttr:    cfg.UserNameAttr,
 		UserEmailAttr:   cfg.UserEmailAttr,
 		UserDisplayAttr: cfg.UserDisplayAttr,
+		UserGroupAttr:   orDefault(cfg.UserGroupAttr, defaultLDAPGroupAttr),
 		Timeout:         timeout,
 	}
 }
@@ -753,6 +782,8 @@ func (s *platformAuthProviderService) UpdateLDAPProvider(
 		UserNameAttr:      strings.TrimSpace(req.UserNameAttr),
 		UserEmailAttr:     strings.TrimSpace(req.UserEmailAttr),
 		UserDisplayAttr:   strings.TrimSpace(req.UserDisplayAttr),
+		UserGroupAttr:     strings.TrimSpace(req.UserGroupAttr),
+		GroupMappings:     normalizeLDAPGroupMappings(req.GroupMappings),
 		AutoCreateUser:    req.AutoCreateUser,
 		DefaultTenantMode: strings.TrimSpace(req.DefaultTenantMode),
 		TimeoutSeconds:    req.TimeoutSeconds,
@@ -771,6 +802,9 @@ func (s *platformAuthProviderService) UpdateLDAPProvider(
 	}
 	if stored.UserDisplayAttr == "" {
 		stored.UserDisplayAttr = defaultLDAPDisplayAttr
+	}
+	if stored.UserGroupAttr == "" {
+		stored.UserGroupAttr = defaultLDAPGroupAttr
 	}
 	if stored.DefaultTenantMode != "" &&
 		stored.DefaultTenantMode != string(types.TenantProvisioningCreatePersonal) &&
@@ -853,6 +887,7 @@ func (s *platformAuthProviderService) TestLDAPProvider(
 		UserNameAttr:    settings.UserNameAttr,
 		UserEmailAttr:   settings.UserEmailAttr,
 		UserDisplayAttr: settings.UserDisplayAttr,
+		UserGroupAttr:   orDefault(settings.UserGroupAttr, defaultLDAPGroupAttr),
 		Timeout:         ldapauth.DefaultTimeout,
 	}
 	if settings.TimeoutSeconds > 0 {
@@ -893,6 +928,9 @@ func (s *platformAuthProviderService) TestLDAPProvider(
 	resp.UserFound = true
 	resp.UserDN = entry.DN
 	resp.Attributes = entry.Attributes
+	if len(entry.Groups) > 0 {
+		resp.Groups = entry.Groups
+	}
 	if entry.Subject != "" {
 		resp.DetectedSubjectAttribute = subjectAttributeName(entry)
 	}
@@ -981,6 +1019,7 @@ func (s *platformAuthProviderService) AuthenticateLDAP(
 		Email:       entry.Email,
 		DisplayName: entry.Display,
 		Attributes:  entry.Attributes,
+		Groups:      entry.Groups,
 	}, nil
 }
 

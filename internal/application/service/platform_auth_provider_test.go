@@ -460,6 +460,9 @@ func TestLDAPDefaultsAppliedWhenNeverConfigured(t *testing.T) {
 	require.Equal(t, defaultLDAPNameAttr, view.UserNameAttr)
 	require.Equal(t, defaultLDAPEmailAttr, view.UserEmailAttr)
 	require.Equal(t, defaultLDAPDisplayAttr, view.UserDisplayAttr)
+	require.Equal(t, defaultLDAPGroupAttr, view.UserGroupAttr)
+	require.NotNil(t, view.GroupMappings, "group_mappings must serialise as [] not null")
+	require.Empty(t, view.GroupMappings)
 	require.Nil(t, svc.ResolveLDAPConfig(ctx), "an unconfigured directory stays off")
 }
 
@@ -535,6 +538,9 @@ func TestLDAPUpdateValidation(t *testing.T) {
 		require.Equal(t, defaultLDAPPort, view.Port)
 		require.Equal(t, defaultLDAPUserFilter, view.UserFilter)
 		require.Equal(t, defaultLDAPNameAttr, view.UserNameAttr)
+		require.Equal(t, defaultLDAPGroupAttr, view.UserGroupAttr)
+		require.NotNil(t, view.GroupMappings)
+		require.Empty(t, view.GroupMappings)
 	})
 
 	require.Equal(t, 1, repo.upserts, "only the valid save was persisted")
@@ -675,4 +681,57 @@ func TestTruncateForMessage(t *testing.T) {
 	got := truncateForMessage(long)
 	require.Len(t, []rune(got), 201, "200 characters plus the ellipsis")
 	require.True(t, strings.HasSuffix(got, "…"))
+}
+
+func TestNormalizeLDAPGroupMappings(t *testing.T) {
+	require.Nil(t, normalizeLDAPGroupMappings(nil))
+
+	got := normalizeLDAPGroupMappings([]types.LDAPGroupMapping{
+		{Group: "  研发部 ", TenantID: 7, TenantName: "  研发空间 "},
+		{Group: "", TenantID: 1},
+		{Group: "   ", TenantName: "x"},
+		{Group: "no-target"},
+		{Group: "by-name", TenantName: " 市场 "},
+	})
+	require.Equal(t, []types.LDAPGroupMapping{
+		{Group: "研发部", TenantID: 7, TenantName: "研发空间"},
+		{Group: "by-name", TenantName: "市场"},
+	}, got)
+}
+
+func TestLDAPUpdatePersistsGroupSettings(t *testing.T) {
+	clearOIDCEnv(t)
+	repo := &stubPlatformAuthProviderRepo{}
+	svc := newTestProviderService(t, repo, &config.Config{})
+	ctx := t.Context()
+
+	view, err := svc.UpdateLDAPProvider(ctx, &types.LDAPProviderUpdateRequest{
+		Enabled: true, Host: "ldap.example.com", BaseDN: "dc=example,dc=com",
+		UserGroupAttr: "  isMemberOf ",
+		GroupMappings: []types.LDAPGroupMapping{
+			{Group: " CN=研发部,OU=Groups,DC=example,DC=com ", TenantID: 3, TenantName: " 研发 "},
+			{Group: "dropped"},
+			{Group: "", TenantID: 9},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "isMemberOf", view.UserGroupAttr)
+	require.Equal(t, []types.LDAPGroupMapping{
+		{Group: "CN=研发部,OU=Groups,DC=example,DC=com", TenantID: 3, TenantName: "研发"},
+	}, view.GroupMappings)
+
+	resolved := svc.ResolveLDAPConfig(ctx)
+	require.NotNil(t, resolved)
+	require.Equal(t, view.GroupMappings, resolved.GroupMappings)
+	require.Equal(t, "isMemberOf", ldapClientConfig(resolved).UserGroupAttr)
+
+	// A blank attribute falls back to memberOf, and clearing the rows yields [].
+	view, err = svc.UpdateLDAPProvider(ctx, &types.LDAPProviderUpdateRequest{
+		Enabled: true, Host: "ldap.example.com", BaseDN: "dc=example,dc=com",
+	})
+	require.NoError(t, err)
+	require.Equal(t, defaultLDAPGroupAttr, view.UserGroupAttr)
+	require.NotNil(t, view.GroupMappings)
+	require.Empty(t, view.GroupMappings)
+	require.Equal(t, defaultLDAPGroupAttr, ldapClientConfig(svc.ResolveLDAPConfig(ctx)).UserGroupAttr)
 }
