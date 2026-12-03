@@ -27,6 +27,7 @@ import (
 
 	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/infrastructure/ldapauth"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -354,6 +355,8 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 			}
 			if info != nil {
 				logger.Infof(ctx, "User %s authenticated via LDAP fallback", user.ID)
+				s.syncLDAPUserDisplayName(ctx, user, info)
+				s.syncLDAPGroupWorkspaces(ctx, user, s.authProviderSvc.ResolveLDAPConfig(ctx), info)
 				return s.completeLogin(ctx, user), nil
 			}
 		}
@@ -445,6 +448,8 @@ func (s *userService) loginViaLDAPProvisioning(
 		if !existing.IsActive {
 			return &types.LoginResponse{Success: false, Message: "Account is disabled"}, nil
 		}
+		s.syncLDAPUserDisplayName(ctx, existing, info)
+		s.syncLDAPGroupWorkspaces(ctx, existing, ldapCfg, info)
 		return s.completeLogin(ctx, existing), nil
 	}
 
@@ -454,7 +459,10 @@ func (s *userService) loginViaLDAPProvisioning(
 		provisioning = ""
 	}
 
-	username := strings.TrimSpace(info.Username)
+	username := strings.TrimSpace(info.DisplayName)
+	if username == "" {
+		username = strings.TrimSpace(info.Username)
+	}
 	if username == "" {
 		username = strings.Split(email, "@")[0]
 	}
@@ -463,6 +471,8 @@ func (s *userService) loginViaLDAPProvisioning(
 		return nil, fmt.Errorf("failed to generate password for LDAP user: %w", err)
 	}
 
+	var provisioned *types.User
+	retriedUsername := false
 	user, err := s.Register(ctx, &types.RegisterRequest{
 		Username:           username,
 		Email:              email,
@@ -470,41 +480,227 @@ func (s *userService) loginViaLDAPProvisioning(
 		TenantProvisioning: provisioning,
 	})
 	if err == nil && user != nil {
+		provisioned = user
+	} else if err != nil && (errors.Is(err, ErrUserUsernameExists) || errors.Is(err, ErrUserIdentityConflict)) {
+		// Username collision on a directory-supplied name: retry once with a
+		// generated suffix rather than failing the login outright.
+		if retried, retryErr := s.Register(ctx, &types.RegisterRequest{
+			Username:           username + "-" + shortIDSuffix(),
+			Email:              email,
+			Password:           randomPassword,
+			TenantProvisioning: provisioning,
+		}); retryErr == nil && retried != nil {
+			provisioned = retried
+			retriedUsername = true
+		}
+	}
+	if provisioned != nil {
 		// Mark the account as externally managed: the random local hash is
 		// not a credential the user holds, so the profile page hides password
 		// rotation and future logins keep flowing through the directory.
 		externalOnly := true
-		user.Preferences.OidcOnlyLogin = &externalOnly
-		user.AuthSource = types.AccountAuthSourceLDAP
-		user.UpdatedAt = time.Now()
-		if updateErr := s.userRepo.UpdateUser(ctx, user); updateErr != nil {
+		provisioned.Preferences.OidcOnlyLogin = &externalOnly
+		provisioned.AuthSource = types.AccountAuthSourceLDAP
+		provisioned.UpdatedAt = time.Now()
+		if updateErr := s.userRepo.UpdateUser(ctx, provisioned); updateErr != nil {
 			logger.Warnf(ctx, "Failed to mark LDAP-provisioned account: %v", updateErr)
 		}
-		logger.Infof(ctx, "Auto-provisioned local account %s from LDAP", user.ID)
-		return s.completeLogin(ctx, user), nil
+		if retriedUsername {
+			logger.Infof(ctx, "Auto-provisioned local account %s from LDAP (username retried)", provisioned.ID)
+		} else {
+			logger.Infof(ctx, "Auto-provisioned local account %s from LDAP", provisioned.ID)
+		}
+		s.syncLDAPUserDisplayName(ctx, provisioned, info)
+		s.syncLDAPGroupWorkspaces(ctx, provisioned, ldapCfg, info)
+		return s.completeLogin(ctx, provisioned), nil
 	}
 	if err != nil {
-		// Username collision on a directory-supplied name: retry once with a
-		// generated suffix rather than failing the login outright.
-		if errors.Is(err, ErrUserUsernameExists) || errors.Is(err, ErrUserIdentityConflict) {
-			if retried, retryErr := s.Register(ctx, &types.RegisterRequest{
-				Username:           username + "-" + shortIDSuffix(),
-				Email:              email,
-				Password:           randomPassword,
-				TenantProvisioning: provisioning,
-			}); retryErr == nil && retried != nil {
-				externalOnly := true
-				retried.Preferences.OidcOnlyLogin = &externalOnly
-				retried.AuthSource = types.AccountAuthSourceLDAP
-				retried.UpdatedAt = time.Now()
-				_ = s.userRepo.UpdateUser(ctx, retried)
-				logger.Infof(ctx, "Auto-provisioned local account %s from LDAP (username retried)", retried.ID)
-				return s.completeLogin(ctx, retried), nil
-			}
-		}
 		logger.Errorf(ctx, "Failed to auto-provision LDAP user: %v", err)
 	}
 	return nil, nil
+}
+
+// syncLDAPUserDisplayName updates a directory-authenticated user's local
+// Username to match their current LDAP displayName when available and not
+// claimed by a different account. Errors and username collisions are logged as
+// warnings and never block login.
+func (s *userService) syncLDAPUserDisplayName(ctx context.Context, user *types.User, info *types.LDAPUserInfo) {
+	if user == nil || info == nil || s.userRepo == nil {
+		return
+	}
+	display := strings.TrimSpace(info.DisplayName)
+	if display == "" || display == user.Username {
+		return
+	}
+	existing, err := s.userRepo.GetUserByUsername(ctx, display)
+	if err != nil && !isUserLookupNotFound(err) {
+		logger.Warnf(ctx, "LDAP displayName sync: failed to check username %q for user %s: %v",
+			secutils.SanitizeForLog(display), user.ID, err)
+		return
+	}
+	if existing != nil && existing.ID != user.ID {
+		logger.Warnf(ctx, "LDAP displayName sync: username %q is already taken by user %s; keeping %q",
+			secutils.SanitizeForLog(display), existing.ID, secutils.SanitizeForLog(user.Username))
+		return
+	}
+	prevUsername := user.Username
+	user.Username = display
+	user.UpdatedAt = time.Now()
+	if err := s.userRepo.UpdateUser(ctx, user); err != nil {
+		user.Username = prevUsername
+		logger.Warnf(ctx, "LDAP displayName sync: failed to update username for user %s: %v", user.ID, err)
+	}
+}
+
+// syncLDAPGroupWorkspaces reconciles the user's shared-workspace memberships
+// against ldapCfg.GroupMappings on each LDAP login. Matched groups grant at
+// least TenantRoleViewer without downgrading existing active roles (such as
+// manual admin promotions), and departures from managed groups remove only
+// non-owner memberships inside mapped workspaces. Errors are logged as warnings
+// and never abort login.
+func (s *userService) syncLDAPGroupWorkspaces(
+	ctx context.Context,
+	user *types.User,
+	ldapCfg *types.ResolvedLDAPConfig,
+	info *types.LDAPUserInfo,
+) {
+	if user == nil || info == nil || ldapCfg == nil || len(ldapCfg.GroupMappings) == 0 ||
+		s.tenantService == nil || s.memberService == nil {
+		return
+	}
+
+	tenants, err := s.tenantService.ListAllTenants(ctx)
+	if err != nil {
+		logger.Warnf(ctx, "LDAP group sync: failed to list tenants for user %s: %v", user.ID, err)
+		return
+	}
+
+	tenantsByID := make(map[uint64]*types.Tenant, len(tenants))
+	for _, t := range tenants {
+		if t != nil && t.ID != 0 {
+			tenantsByID[t.ID] = t
+		}
+	}
+	findTenantByName := func(name string) *types.Tenant {
+		for _, t := range tenants {
+			if t != nil && t.ID != 0 && strings.EqualFold(strings.TrimSpace(t.Name), name) {
+				return t
+			}
+		}
+		return nil
+	}
+
+	managedTenantIDs := make(map[uint64]bool, len(ldapCfg.GroupMappings))
+	matchedTenantIDs := make(map[uint64]bool, len(ldapCfg.GroupMappings))
+	matchedOrder := make([]uint64, 0, len(ldapCfg.GroupMappings))
+
+	for _, mapping := range ldapCfg.GroupMappings {
+		groupPattern := strings.TrimSpace(mapping.Group)
+		trimmedName := strings.TrimSpace(mapping.TenantName)
+		if groupPattern == "" || (mapping.TenantID == 0 && trimmedName == "") {
+			continue
+		}
+
+		matched := ldapGroupsMatch(info.Groups, groupPattern)
+
+		var target *types.Tenant
+		if mapping.TenantID > 0 {
+			target = tenantsByID[mapping.TenantID]
+		} else if trimmedName != "" {
+			target = findTenantByName(trimmedName)
+			if target == nil && matched {
+				created, createErr := s.tenantService.CreateTenant(ctx, &types.Tenant{
+					Name:        trimmedName,
+					Description: "Shared workspace from LDAP group mapping",
+					Status:      "active",
+				})
+				if createErr != nil {
+					logger.Warnf(ctx, "LDAP group sync: failed to create workspace %q for group %q: %v",
+						secutils.SanitizeForLog(trimmedName), secutils.SanitizeForLog(groupPattern), createErr)
+					continue
+				}
+				if created != nil && created.ID > 0 {
+					target = created
+					tenants = append(tenants, created)
+					tenantsByID[created.ID] = created
+				}
+			}
+		}
+
+		if target == nil || target.ID == 0 {
+			continue
+		}
+		managedTenantIDs[target.ID] = true
+		if matched && !matchedTenantIDs[target.ID] {
+			matchedTenantIDs[target.ID] = true
+			matchedOrder = append(matchedOrder, target.ID)
+		}
+	}
+
+	members, err := s.memberService.ListByUser(ctx, user.ID)
+	if err != nil {
+		logger.Warnf(ctx, "LDAP group sync: failed to list memberships for user %s: %v", user.ID, err)
+		return
+	}
+
+	activeByTenant := make(map[uint64]*types.TenantMember, len(members))
+	for _, m := range members {
+		if m != nil && m.Status == types.TenantMemberStatusActive {
+			activeByTenant[m.TenantID] = m
+		}
+	}
+
+	// Grant read-only viewer membership for matched workspaces without
+	// downgrading existing active roles.
+	for _, tid := range matchedOrder {
+		if existing, ok := activeByTenant[tid]; ok && existing != nil {
+			continue
+		}
+		if _, addErr := s.memberService.AddMember(ctx, user.ID, tid, types.TenantRoleViewer, nil); addErr != nil {
+			if !errors.Is(addErr, ErrMembershipAlreadyExists) {
+				logger.Warnf(ctx, "LDAP group sync: failed to add user %s to tenant %d: %v", user.ID, tid, addErr)
+			}
+		}
+	}
+
+	// Remove memberships for managed workspaces whose groups the user left,
+	// never touching personal/unmapped workspaces or owner memberships.
+	clearedPointer := false
+	for _, m := range members {
+		if m == nil || m.Status != types.TenantMemberStatusActive {
+			continue
+		}
+		if !managedTenantIDs[m.TenantID] || matchedTenantIDs[m.TenantID] || m.Role == types.TenantRoleOwner {
+			continue
+		}
+		if rmErr := s.memberService.RemoveMember(ctx, user.ID, m.TenantID); rmErr != nil {
+			logger.Warnf(ctx, "LDAP group sync: failed to remove user %s from tenant %d: %v", user.ID, m.TenantID, rmErr)
+			continue
+		}
+		if user.TenantID == m.TenantID {
+			user.TenantID = 0
+			clearedPointer = true
+		}
+		if user.Preferences.LastActiveTenantID != nil && *user.Preferences.LastActiveTenantID == m.TenantID {
+			user.Preferences.LastActiveTenantID = nil
+			clearedPointer = true
+		}
+	}
+	if clearedPointer && s.userRepo != nil {
+		user.UpdatedAt = time.Now()
+		if updateErr := s.userRepo.UpdateUser(ctx, user); updateErr != nil {
+			logger.Warnf(ctx, "LDAP group sync: failed to persist cleared tenant pointers for user %s: %v", user.ID, updateErr)
+		}
+	}
+}
+
+func ldapGroupsMatch(userGroups []string, mappingGroup string) bool {
+	for _, g := range userGroups {
+		if ldapauth.GroupMatches(g, mappingGroup) {
+			return true
+		}
+	}
+	return false
 }
 
 // shortIDSuffix returns a short random suffix for username collision retries.
